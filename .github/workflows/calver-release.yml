@@ -39,7 +39,7 @@ on:
         type: string
         default: ""
       create-github-release:
-        description: "Create or update a GitHub Release for the resolved CalVer tag"
+        description: "Create a GitHub Release for the resolved CalVer tag (keeps existing release if already present)"
         required: false
         type: boolean
         default: true
@@ -49,7 +49,7 @@ on:
         type: boolean
         default: true
       prerelease:
-        description: "Mark the created GitHub Release as prerelease (auto-detected if tag contains '-')"
+        description: "Mark the created GitHub Release as prerelease (auto-detected for -alpha/-beta/-rc/-pre/-dev/-nightly suffixes)"
         required: false
         type: boolean
         default: false
@@ -88,7 +88,7 @@ jobs:
   release:
     name: CalVer Date Release
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    if: ${{ github.event_name != 'push' || github.ref_type == 'tag' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
     outputs:
       published: ${{ steps.publish.outputs.published }}
       version: ${{ steps.meta.outputs.version }}
@@ -146,6 +146,10 @@ jobs:
             TAG="$REF_NAME"
           else
             DATE_PART="$(date -u "+${DATE_FORMAT}")"
+            if [ -z "$DATE_PART" ]; then
+              echo "::error::date-format produced an empty date string"
+              exit 1
+            fi
             BASE="${TAG_PREFIX}${DATE_PART}"
             case "$SUFFIX_MODE" in
               run-number)
@@ -171,7 +175,7 @@ jobs:
             esac
           fi
 
-          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$' || printf '%s' "$TAG" | grep -q '\.\.'; then
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! git check-ref-format "refs/tags/${TAG}" >/dev/null 2>&1; then
             echo "::error::Invalid resolved tag: ${TAG}"
             exit 1
           fi
@@ -208,11 +212,22 @@ jobs:
             exit 0
           fi
 
-          if [ "$REF_TYPE" != "tag" ] && ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+          PUBLISHED="false"
+          HEAD_SHA="$(git rev-parse HEAD)"
+
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            TAG_COMMIT="$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")"
+            if [ "$TAG_COMMIT" != "$HEAD_SHA" ]; then
+              echo "::error::Tag '${RELEASE_TAG}' already exists on commit ${TAG_COMMIT} (HEAD is ${HEAD_SHA}); refusing to reuse tag for a different commit"
+              exit 1
+            fi
+            echo "Tag ${RELEASE_TAG} already exists on HEAD; skipping tag push."
+          else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -a "$RELEASE_TAG" -m "Release ${RELEASE_TAG}"
             git push origin "refs/tags/${RELEASE_TAG}"
+            PUBLISHED="true"
           fi
 
           if [ "$CREATE_RELEASE" = "true" ]; then
@@ -225,16 +240,17 @@ jobs:
               else
                 ARGS+=(--notes "Commit: \`${SHORT_SHA}\`")
               fi
-              if [ "$IS_PRERELEASE" = "true" ] || printf '%s' "$RELEASE_TAG" | grep -q '-'; then
+              if [ "$IS_PRERELEASE" = "true" ] || [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|pre|dev|nightly)([._-][0-9A-Za-z.-]+)?$ ]]; then
                 ARGS+=(--prerelease)
               else
                 ARGS+=(--latest)
               fi
               gh "${ARGS[@]}"
+              PUBLISHED="true"
             fi
           fi
 
-          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "published=${PUBLISHED}" >> "$GITHUB_OUTPUT"
 
       - name: Write job summary
         env:

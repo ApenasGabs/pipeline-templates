@@ -3,7 +3,7 @@ name: CalVer Date Release (Standalone)
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    # Alternativa: trocar branches por tags: ["v*"] se quiser disparar apenas em tags manuais
   workflow_dispatch:
     inputs:
       tag:
@@ -23,7 +23,7 @@ jobs:
   release:
     name: CalVer Date Release
     runs-on: ubuntu-latest
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    if: ${{ github.event_name != 'push' || github.ref_type == 'tag' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
 
     steps:
       - name: Checkout
@@ -44,7 +44,6 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           if [ -n "$CUSTOM_TAG" ]; then
             TAG="$CUSTOM_TAG"
           elif [ "$REF_TYPE" = "tag" ]; then
@@ -53,25 +52,27 @@ jobs:
             TAG="v$(date -u +%Y.%m.%d).${RUN_NUMBER}"
           fi
 
-          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$' || printf '%s' "$TAG" | grep -q '\.\.'; then
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! git check-ref-format "refs/tags/${TAG}" >/dev/null 2>&1; then
             echo "::error::Invalid resolved tag: ${TAG}"
             exit 1
           fi
 
-          {
-            echo "tag=${TAG}"
-            echo "short_sha=${SHORT_SHA}"
-          } >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Push tag and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          if [ "$REF_TYPE" != "tag" ] && ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            TAG_COMMIT="$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")"
+            if [ "$TAG_COMMIT" != "$HEAD_SHA" ]; then
+              echo "::error::Tag '${RELEASE_TAG}' already exists on commit ${TAG_COMMIT} (HEAD is ${HEAD_SHA})"
+              exit 1
+            fi
+          else
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git tag -a "$RELEASE_TAG" -m "Release ${RELEASE_TAG}"
@@ -82,7 +83,7 @@ jobs:
             echo "Release ${RELEASE_TAG} already exists."
           else
             ARGS=(release create "$RELEASE_TAG" --title "$RELEASE_TAG" --target "$GITHUB_SHA" --generate-notes)
-            if printf '%s' "$RELEASE_TAG" | grep -q '-'; then
+            if [[ "$RELEASE_TAG" =~ -(alpha|beta|rc|pre|dev|nightly)([._-][0-9A-Za-z.-]+)?$ ]]; then
               ARGS+=(--prerelease)
             else
               ARGS+=(--latest)

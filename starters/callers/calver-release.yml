@@ -3,7 +3,7 @@ name: CalVer Date Release
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    # Alternativa: trocar branches por tags: ["v*"] se quiser disparar apenas em tags manuais
   workflow_dispatch:
     inputs:
       tag:
@@ -31,6 +31,6 @@ jobs:
       tag-prefix: "v"
       date-format: "%Y.%m.%d"
       suffix-mode: "run-number" # opções: run-number | daily-counter | short-sha | none
-      custom-tag: ${{ inputs.tag }}
+      custom-tag: ${{ inputs.tag || '' }}
       dry-run: ${{ inputs.dry_run || false }}
     secrets: inherit

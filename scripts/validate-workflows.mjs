@@ -293,7 +293,7 @@ export function validateRepository(rootDir = process.cwd()) {
     }
   }
 
-  // 5. Verify README documents all 6 reusable workflows equally
+  // 5. Verify README documents all 7 reusable workflows equally
   const readmePath = path.join(rootDir, "README.md");
   if (!fs.existsSync(readmePath)) {
     fail("README.md", "README.md is missing");

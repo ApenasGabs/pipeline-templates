@@ -153,6 +153,7 @@ Analisa commits no padrão Conventional Commits, gera nova tag semântica, atual
 Gera releases versionadas por **data UTC** (ex.: `v2026.12.26.42`), ideal para apps com entrega contínua, builds noturnos ou dispositivos onde a data do build importa mais do que SemVer. Expõe os mesmos outputs (`published`, `version`, `tag`) do `semantic-release.yml` — basta trocar a linha `uses:` em qualquer caller para alternar entre SemVer e CalVer.
 
 * **Permissões necessárias no caller:** `contents: write`.
+* **Coexistência com `semantic-release` no mesmo repositório:** mantenha `suffix-mode: run-number` ou `daily-counter` (4 segmentos, ex.: `v2026.12.26.42`), pois formatos de 3 segmentos (`none` ou `short-sha` como `v2026.12.26`) são SemVer 2.0.0 válidos e interfeririam no cálculo do `semantic-release`.
 
 #### Inputs
 | Input | Tipo | Padrão | Descrição |
@@ -164,9 +165,9 @@ Gera releases versionadas por **data UTC** (ex.: `v2026.12.26.42`), ideal para a
 | `node-version` | `string` | `""` | Versão opcional do Node.js (vazio pula o setup) |
 | `install-command` | `string` | `""` | Comando opcional de instalação antes da validação |
 | `validate-command` | `string` | `""` | Comando opcional de validação pré-release (ex.: `npm test`) |
-| `create-github-release` | `boolean` | `true` | Cria a GitHub Release para a tag resolvida |
+| `create-github-release` | `boolean` | `true` | Cria a GitHub Release para a tag resolvida (mantém existente se já criada) |
 | `generate-release-notes` | `boolean` | `true` | Gera notas automáticas na GitHub Release |
-| `prerelease` | `boolean` | `false` | Marca a release como prerelease (também auto-detectado se a tag contém `-`) |
+| `prerelease` | `boolean` | `false` | Marca a release como prerelease (também auto-detectado para sufixos `-alpha`, `-beta`, `-rc`, `-pre`, `-dev`, `-nightly`) |
 | `dry-run` | `boolean` | `false` | Resolve e valida a tag sem fazer push nem criar GitHub Release |
 | `working-directory` | `string` | `"."` | Diretório para comandos opcionais de instalação/validação |
 

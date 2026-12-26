@@ -75,8 +75,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --tags --force
-          git tag -fa "v${MAJOR_VERSION}" -m "Update floating major tag v${MAJOR_VERSION} to v${FULL_VERSION}" "v${FULL_VERSION}"
-          git tag -a "$CALVER_TAG" -m "CalVer date alias for v${FULL_VERSION}" "v${FULL_VERSION}"
+          git tag -fa "v${MAJOR_VERSION}" -m "Update floating major tag v${MAJOR_VERSION} to v${FULL_VERSION}" "v${FULL_VERSION}^{commit}"
+          git tag -a "$CALVER_TAG" -m "CalVer date alias for v${FULL_VERSION}" "v${FULL_VERSION}^{commit}"
           git push --force origin "refs/tags/v${MAJOR_VERSION}"
           git push origin "refs/tags/${CALVER_TAG}"
           echo "calver-tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"

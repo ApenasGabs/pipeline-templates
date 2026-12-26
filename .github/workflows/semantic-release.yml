@@ -165,10 +165,14 @@ jobs:
           set -euo pipefail
           if [ "$PUBLISHED" = "true" ] && [ "$CREATE_CALVER" = "true" ] && [ "$DRY_RUN" != "true" ]; then
             CALVER_TAG="${CALVER_PREFIX}$(date -u +%Y.%m.%d).${RUN_NUMBER}"
+            if [[ ! "$CALVER_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! git check-ref-format "refs/tags/${CALVER_TAG}" >/dev/null 2>&1; then
+              echo "::error::Invalid resolved CalVer tag: ${CALVER_TAG}"
+              exit 1
+            fi
             git fetch --tags --force
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$CALVER_TAG" -m "CalVer date alias for ${RELEASE_TAG}" "$RELEASE_TAG"
+            git tag -a "$CALVER_TAG" -m "CalVer date alias for ${RELEASE_TAG}" "${RELEASE_TAG}^{commit}"
             git push origin "refs/tags/${CALVER_TAG}"
             echo "calver-tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
           else
