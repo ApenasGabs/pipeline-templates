@@ -160,6 +160,7 @@ Compila aplicações Electron em paralelo na matriz **Ubuntu, macOS e Windows**,
 | `retention-days` | `number` | `7` | Dias de retenção dos artefatos |
 | `publish-release` | `boolean` | `false` | Se `true`, anexa os instaladores na GitHub Release de `release-tag` |
 | `release-tag` | `string` | `""` | Tag da release (ex.: `${{ needs.release.outputs.tag }}`) |
+| `generate-release-notes` | `boolean` | `false` | Gera notas automáticas no GitHub Release (mantenha `false` ao encadear com `semantic-release`) |
 | `release-files` | `string` | Globs `.exe/.msi/.dmg/.zip/.AppImage/.deb/.rpm` | Padrões de arquivos a anexar na release |
 | `working-directory` | `string` | `"."` | Diretório da aplicação Electron |
 
@@ -193,6 +194,7 @@ Executa build web, sincroniza com `npx cap sync android` e gera **APK ou AAB** v
 | `retention-days` | `number` | `7` | Dias de retenção do artefato |
 | `publish-release` | `boolean` | `false` | Se `true`, anexa o APK/AAB à GitHub Release de `release-tag` |
 | `release-tag` | `string` | `""` | Tag alvo da release |
+| `generate-release-notes` | `boolean` | `false` | Gera notas automáticas no GitHub Release (mantenha `false` ao encadear com `semantic-release`) |
 | `working-directory` | `string` | `"."` | Diretório raiz do projeto Capacitor |
 
 #### Secrets
@@ -223,6 +225,7 @@ Pipeline para aplicações Android nativas (Kotlin/Java + Gradle): configura JDK
 | `retention-days` | `number` | `7` | Dias de retenção do artefato |
 | `publish-release` | `boolean` | `false` | Se `true`, anexa o APK/AAB à GitHub Release de `release-tag` |
 | `release-tag` | `string` | `""` | Tag alvo da release |
+| `generate-release-notes` | `boolean` | `false` | Gera notas automáticas no GitHub Release (mantenha `false` ao encadear com `semantic-release`) |
 | `working-directory` | `string` | `"."` | Diretório contendo `gradlew` e `app/` |
 
 #### Secrets
@@ -270,6 +273,7 @@ Constrói imagens Docker multiplataforma (`linux/amd64,linux/arm64`) com QEMU + 
 Instala dependências, executa testes e build configuráveis e publica o pacote no registro oficial do NPM com suporte a `provenance` e `dry-run`.
 
 * **Permissões necessárias no caller:** `contents: read`, `id-token: write`.
+* **Nota sobre encadeamento com `semantic-release`:** releases criadas pelo `GITHUB_TOKEN` padrão não disparam outro workflow via `on: release` (proteção anti-recursão do GitHub Actions). Para publicar no NPM automaticamente após o `semantic-release`, encadeie o job no mesmo workflow usando `needs: release` ou forneça `RELEASE_TOKEN` (PAT/GitHub App) ao `semantic-release`.
 
 #### Inputs
 | Input | Tipo | Padrão | Descrição |
@@ -296,6 +300,6 @@ Instala dependências, executa testes e build configuráveis e publica o pacote 
 Para validar sintaxe YAML, contratos `workflow_call`, consistência entre `starters/callers/` e `.github/workflows/`, permissões e boas práticas de segurança:
 
 ```bash
-npm ci
-npm run validate
+npm ci --include=dev
+npm test
 ```

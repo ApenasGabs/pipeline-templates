@@ -53,6 +53,11 @@ on:
         required: false
         type: string
         default: ""
+      generate-release-notes:
+        description: "Auto-generate GitHub release notes (keep false when chaining after semantic-release)"
+        required: false
+        type: boolean
+        default: false
       release-files:
         description: "Newline-separated glob patterns inside downloaded artifacts to attach to the release"
         required: false
@@ -107,7 +112,7 @@ jobs:
         shell: bash
         env:
           INSTALL_CMD: ${{ inputs.install-command }}
-        run: bash -eo pipefail -c "$INSTALL_CMD"
+        run: '"$BASH" -eo pipefail -c "$INSTALL_CMD"'
 
       - name: Run tests
         if: inputs.test-command != ''
@@ -115,7 +120,7 @@ jobs:
         shell: bash
         env:
           TEST_CMD: ${{ inputs.test-command }}
-        run: bash -eo pipefail -c "$TEST_CMD"
+        run: '"$BASH" -eo pipefail -c "$TEST_CMD"'
 
       - name: Build Electron application
         working-directory: ${{ inputs.working-directory }}
@@ -125,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-        run: bash -eo pipefail -c "$BUILD_CMD"
+        run: '"$BASH" -eo pipefail -c "$BUILD_CMD"'
 
       - name: Upload OS artifacts
         uses: actions/upload-artifact@v4
@@ -156,7 +161,7 @@ jobs:
         with:
           tag_name: ${{ inputs.release-tag }}
           files: ${{ inputs.release-files }}
-          generate_release_notes: true
+          generate_release_notes: ${{ inputs.generate-release-notes }}
           fail_on_unmatched_files: false
         env:
           GITHUB_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}

@@ -63,6 +63,11 @@ on:
         required: false
         type: string
         default: ""
+      generate-release-notes:
+        description: "Auto-generate GitHub release notes (keep false when chaining after semantic-release)"
+        required: false
+        type: boolean
+        default: false
       working-directory:
         description: "Subdirectory containing the Capacitor project"
         required: false
@@ -139,10 +144,12 @@ jobs:
           set -euo pipefail
           if [ -n "$KEYSTORE_B64" ]; then
             KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
             chmod 600 "$KEYSTORE_PATH"
-            echo "path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
-            echo "present=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "path=${KEYSTORE_PATH}"
+              echo "present=true"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
@@ -161,6 +168,11 @@ jobs:
           set -euo pipefail
           chmod +x ./gradlew
 
+          if [ "$OUTPUT_FORMAT" != "apk" ] && [ "$OUTPUT_FORMAT" != "aab" ]; then
+            echo "::error::Unsupported output-format '$OUTPUT_FORMAT' (expected 'apk' or 'aab')"
+            exit 1
+          fi
+
           if [ "$OUTPUT_FORMAT" = "aab" ]; then
             if [ "$BUILD_TYPE" != "release" ]; then
               echo "::error::output-format 'aab' requires build-type 'release'"
@@ -178,6 +190,10 @@ jobs:
 
           SIGN_ARGS=()
           if [ "$BUILD_TYPE" = "release" ] && [ "$KEYSTORE_PRESENT" = "true" ]; then
+            if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is set, so ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD are required"
+              exit 1
+            fi
             SIGN_ARGS+=(
               "-Pandroid.injected.signing.store.file=${KEYSTORE_PATH}"
               "-Pandroid.injected.signing.store.password=${KEYSTORE_PASSWORD}"
@@ -204,10 +220,10 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/android-out"
 
           if [ "$OUTPUT_FORMAT" = "aab" ]; then
-            SRC=$(find "${ANDROID_DIR}/app/build/outputs/bundle/release" -maxdepth 2 -name "*.aab" | head -n 1)
+            SRC=$(find "${ANDROID_DIR}/app/build/outputs/bundle/release" -maxdepth 2 -name "*.aab" | sort | head -n 1)
             EXT="aab"
           else
-            SRC=$(find "${ANDROID_DIR}/app/build/outputs/apk/${BUILD_TYPE}" -maxdepth 2 -name "*.apk" | head -n 1)
+            SRC=$(find "${ANDROID_DIR}/app/build/outputs/apk/${BUILD_TYPE}" -maxdepth 2 -name "*.apk" | sort | head -n 1)
             EXT="apk"
           fi
 
@@ -233,6 +249,6 @@ jobs:
         with:
           tag_name: ${{ inputs.release-tag }}
           files: ${{ runner.temp }}/android-out/*
-          generate_release_notes: true
+          generate_release_notes: ${{ inputs.generate-release-notes }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

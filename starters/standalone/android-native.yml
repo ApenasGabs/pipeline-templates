@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -42,7 +40,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/android-out"
-          SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
+          SRC=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | sort | head -n 1)
+          if [ -z "$SRC" ]; then
+            echo "::error::No debug APK found"
+            exit 1
+          fi
           cp "$SRC" "${RUNNER_TEMP}/android-out/app-android-debug.apk"
 
       - name: Upload APK artifact
