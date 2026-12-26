@@ -1,0 +1,36 @@
+name: CalVer Date Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag manual opcional (ex: v2026.12.26.1). Vazio gera automaticamente pela data UTC."
+        required: false
+        type: string
+        default: ""
+      dry_run:
+        description: "Simular sem criar tag ou GitHub Release"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: calver-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ApenasGabs/pipeline-templates/.github/workflows/calver-release.yml@v1
+    with:
+      tag-prefix: "v"
+      date-format: "%Y.%m.%d"
+      suffix-mode: "run-number" # opções: run-number | daily-counter | short-sha | none
+      custom-tag: ${{ inputs.tag }}
+      dry-run: ${{ inputs.dry_run || false }}
+    secrets: inherit

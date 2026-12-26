@@ -41,6 +41,16 @@ on:
         required: false
         type: string
         default: "."
+      create-calver-tag:
+        description: "Also create a 4-segment CalVer date alias tag (e.g. v2026.12.26.42) pointing to the published release"
+        required: false
+        type: boolean
+        default: false
+      calver-tag-prefix:
+        description: "Prefix used when create-calver-tag is true (default 'v')"
+        required: false
+        type: string
+        default: "v"
     secrets:
       NPM_TOKEN:
         description: "Optional npm token if semantic-release also publishes to npm"
@@ -58,6 +68,9 @@ on:
       tag:
         description: "Full git tag with leading 'v' (e.g. v1.2.3), empty when not published"
         value: ${{ jobs.release.outputs.tag }}
+      calver-tag:
+        description: "CalVer date alias tag (e.g. v2026.12.26.42) when create-calver-tag is true, otherwise empty"
+        value: ${{ jobs.release.outputs.calver-tag }}
 
 permissions:
   contents: write
@@ -73,6 +86,7 @@ jobs:
       published: ${{ steps.result.outputs.published }}
       version: ${{ steps.result.outputs.version }}
       tag: ${{ steps.result.outputs.tag }}
+      calver-tag: ${{ steps.calver.outputs.calver-tag }}
 
     steps:
       - name: Checkout
@@ -138,15 +152,42 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Create optional CalVer date alias tag
+        id: calver
+        env:
+          PUBLISHED: ${{ steps.result.outputs.published }}
+          RELEASE_TAG: ${{ steps.result.outputs.tag }}
+          CREATE_CALVER: ${{ inputs.create-calver-tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          CALVER_PREFIX: ${{ inputs.calver-tag-prefix }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISHED" = "true" ] && [ "$CREATE_CALVER" = "true" ] && [ "$DRY_RUN" != "true" ]; then
+            CALVER_TAG="${CALVER_PREFIX}$(date -u +%Y.%m.%d).${RUN_NUMBER}"
+            git fetch --tags --force
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$CALVER_TAG" -m "CalVer date alias for ${RELEASE_TAG}" "$RELEASE_TAG"
+            git push origin "refs/tags/${CALVER_TAG}"
+            echo "calver-tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
+          else
+            echo "calver-tag=" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Write job summary
         env:
           PUBLISHED: ${{ steps.result.outputs.published }}
           TAG: ${{ steps.result.outputs.tag }}
+          CALVER_TAG: ${{ steps.calver.outputs.calver-tag }}
         run: |
           if [ "$PUBLISHED" = "true" ]; then
             {
               echo "### Semantic Release published"
               echo "- **Tag:** \`${TAG}\`"
+              if [ -n "$CALVER_TAG" ]; then
+                echo "- **CalVer date alias tag:** \`${CALVER_TAG}\`"
+              fi
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### No new release generated (commits did not trigger a version bump)" >> "$GITHUB_STEP_SUMMARY"

@@ -62,30 +62,38 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Update floating major tag (e.g. v1)
+      - name: Update floating major tag and CalVer date alias tag
+        id: tags
         if: steps.semantic.outputs.new_release_published == 'true'
         env:
           MAJOR_VERSION: ${{ steps.semantic.outputs.new_release_major_version }}
           FULL_VERSION: ${{ steps.semantic.outputs.new_release_version }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          CALVER_TAG="v$(date -u +%Y.%m.%d).${RUN_NUMBER}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch --tags --force
           git tag -fa "v${MAJOR_VERSION}" -m "Update floating major tag v${MAJOR_VERSION} to v${FULL_VERSION}" "v${FULL_VERSION}"
+          git tag -a "$CALVER_TAG" -m "CalVer date alias for v${FULL_VERSION}" "v${FULL_VERSION}"
           git push --force origin "refs/tags/v${MAJOR_VERSION}"
+          git push origin "refs/tags/${CALVER_TAG}"
+          echo "calver-tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Write summary
         env:
           PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
           VERSION: ${{ steps.semantic.outputs.new_release_version }}
           MAJOR: ${{ steps.semantic.outputs.new_release_major_version }}
+          CALVER_TAG: ${{ steps.tags.outputs.calver-tag }}
         run: |
           if [ "$PUBLISHED" = "true" ]; then
             {
               echo "### Release v${VERSION} published"
-              echo "- Exact pin: \`@v${VERSION}\`"
+              echo "- Exact SemVer pin: \`@v${VERSION}\`"
               echo "- Floating major tag updated: \`@v${MAJOR}\`"
+              echo "- CalVer date alias tag: \`@${CALVER_TAG}\`"
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### No new release generated" >> "$GITHUB_STEP_SUMMARY"

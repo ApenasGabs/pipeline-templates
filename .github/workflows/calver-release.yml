@@ -1,0 +1,251 @@
+name: Reusable CalVer Date Release
+
+on:
+  workflow_call:
+    inputs:
+      tag-prefix:
+        description: "Prefix prepended to the generated CalVer tag (e.g. 'v' -> v2026.12.26.42)"
+        required: false
+        type: string
+        default: "v"
+      date-format:
+        description: "UTC date format passed to 'date -u +<format>' (default '%Y.%m.%d')"
+        required: false
+        type: string
+        default: "%Y.%m.%d"
+      suffix-mode:
+        description: "Build suffix appended to the date: 'run-number', 'daily-counter', 'short-sha' or 'none'"
+        required: false
+        type: string
+        default: "run-number"
+      custom-tag:
+        description: "Optional explicit tag override (e.g. from workflow_dispatch); ignores date generation when set"
+        required: false
+        type: string
+        default: ""
+      node-version:
+        description: "Optional Node.js version to setup before running validate-command (empty skips Node setup)"
+        required: false
+        type: string
+        default: ""
+      install-command:
+        description: "Optional dependency install command executed before validate-command"
+        required: false
+        type: string
+        default: ""
+      validate-command:
+        description: "Optional pre-release validation command (e.g. 'npm test')"
+        required: false
+        type: string
+        default: ""
+      create-github-release:
+        description: "Create or update a GitHub Release for the resolved CalVer tag"
+        required: false
+        type: boolean
+        default: true
+      generate-release-notes:
+        description: "Auto-generate GitHub release notes when creating a new GitHub Release"
+        required: false
+        type: boolean
+        default: true
+      prerelease:
+        description: "Mark the created GitHub Release as prerelease (auto-detected if tag contains '-')"
+        required: false
+        type: boolean
+        default: false
+      dry-run:
+        description: "Compute and validate the tag without pushing git tags or creating a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+      working-directory:
+        description: "Subdirectory where optional install/validate commands run"
+        required: false
+        type: string
+        default: "."
+    secrets:
+      RELEASE_TOKEN:
+        description: "Optional PAT/App token to push tags and create releases (falls back to GITHUB_TOKEN)"
+        required: false
+    outputs:
+      published:
+        description: "'true' if the tag/release was published (false in dry-run)"
+        value: ${{ jobs.release.outputs.published }}
+      version:
+        description: "Resolved CalVer version without leading prefix (e.g. 2026.12.26.42)"
+        value: ${{ jobs.release.outputs.version }}
+      tag:
+        description: "Full resolved git tag (e.g. v2026.12.26.42)"
+        value: ${{ jobs.release.outputs.tag }}
+      short-sha:
+        description: "7-character short commit SHA for the release"
+        value: ${{ jobs.release.outputs.short-sha }}
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: CalVer Date Release
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    outputs:
+      published: ${{ steps.publish.outputs.published }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      short-sha: ${{ steps.meta.outputs.short-sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Sync remote tags
+        run: git fetch --tags --force
+
+      - name: Setup Node.js (optional)
+        if: inputs.node-version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install dependencies (optional)
+        if: inputs.install-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          INSTALL_CMD: ${{ inputs.install-command }}
+        run: bash -eo pipefail -c "$INSTALL_CMD"
+
+      - name: Run pre-release validation (optional)
+        if: inputs.validate-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          VALIDATE_CMD: ${{ inputs.validate-command }}
+        run: bash -eo pipefail -c "$VALIDATE_CMD"
+
+      - name: Resolve CalVer tag
+        id: meta
+        env:
+          TAG_PREFIX: ${{ inputs.tag-prefix }}
+          DATE_FORMAT: ${{ inputs.date-format }}
+          SUFFIX_MODE: ${{ inputs.suffix-mode }}
+          CUSTOM_TAG: ${{ inputs.custom-tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+
+          if [ -n "$CUSTOM_TAG" ]; then
+            TAG="$CUSTOM_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            DATE_PART="$(date -u "+${DATE_FORMAT}")"
+            BASE="${TAG_PREFIX}${DATE_PART}"
+            case "$SUFFIX_MODE" in
+              run-number)
+                TAG="${BASE}.${RUN_NUMBER}"
+                ;;
+              daily-counter)
+                NEXT=1
+                while git rev-parse -q --verify "refs/tags/${BASE}.${NEXT}" >/dev/null 2>&1; do
+                  NEXT=$((NEXT + 1))
+                done
+                TAG="${BASE}.${NEXT}"
+                ;;
+              short-sha)
+                TAG="${BASE}-${SHORT_SHA}"
+                ;;
+              none)
+                TAG="${BASE}"
+                ;;
+              *)
+                echo "::error::Unsupported suffix-mode '${SUFFIX_MODE}' (expected: run-number, daily-counter, short-sha or none)"
+                exit 1
+                ;;
+            esac
+          fi
+
+          if ! printf '%s' "$TAG" | grep -Eq '^[A-Za-z0-9._-]+$' || printf '%s' "$TAG" | grep -q '\.\.'; then
+            echo "::error::Invalid resolved tag: ${TAG}"
+            exit 1
+          fi
+
+          if [ -n "$TAG_PREFIX" ] && [ "${TAG#"$TAG_PREFIX"}" != "$TAG" ]; then
+            VERSION="${TAG#"$TAG_PREFIX"}"
+          else
+            VERSION="${TAG#v}"
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "short-sha=${SHORT_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Push git tag and publish GitHub Release
+        id: publish
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short-sha }}
+          CREATE_RELEASE: ${{ inputs.create-github-release }}
+          GEN_NOTES: ${{ inputs.generate-release-notes }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry-run enabled; skipping git tag push and GitHub Release creation for ${RELEASE_TAG}."
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$REF_TYPE" != "tag" ] && ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$RELEASE_TAG" -m "Release ${RELEASE_TAG}"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
+
+          if [ "$CREATE_RELEASE" = "true" ]; then
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              echo "GitHub Release ${RELEASE_TAG} already exists; keeping existing release."
+            else
+              ARGS=(release create "$RELEASE_TAG" --title "$RELEASE_TAG" --target "$GITHUB_SHA")
+              if [ "$GEN_NOTES" = "true" ]; then
+                ARGS+=(--generate-notes)
+              else
+                ARGS+=(--notes "Commit: \`${SHORT_SHA}\`")
+              fi
+              if [ "$IS_PRERELEASE" = "true" ] || printf '%s' "$RELEASE_TAG" | grep -q '-'; then
+                ARGS+=(--prerelease)
+              else
+                ARGS+=(--latest)
+              fi
+              gh "${ARGS[@]}"
+            fi
+          fi
+
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Write job summary
+        env:
+          PUBLISHED: ${{ steps.publish.outputs.published }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short-sha }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          {
+            echo "### CalVer Date Release"
+            echo "- **Tag:** \`${TAG}\`"
+            echo "- **Commit:** \`${SHORT_SHA}\`"
+            echo "- **Published:** \`${PUBLISHED}\` (dry-run: \`${DRY_RUN}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -5,6 +5,7 @@ import YAML from "yaml";
 
 export const EXPECTED_REUSABLES = [
   "semantic-release.yml",
+  "calver-release.yml",
   "electron-build.yml",
   "android-capacitor.yml",
   "android-native.yml",

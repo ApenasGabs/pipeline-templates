@@ -24,8 +24,17 @@ function cloneRepoToTemp() {
 test("current repository passes all contract, security and documentation checks", () => {
   const result = validateRepository(process.cwd());
   assert.equal(result.ok, true, result.errors.join("\n"));
-  assert.equal(result.stats.reusables, 6);
-  assert.equal(result.stats.standalones, 6);
+  assert.equal(result.stats.reusables, 7);
+  assert.equal(result.stats.standalones, 7);
+});
+
+test("semantic-release and calver-release expose compatible chaining outputs", () => {
+  const sr = fs.readFileSync(path.join(process.cwd(), ".github", "workflows", "semantic-release.yml"), "utf8");
+  const cv = fs.readFileSync(path.join(process.cwd(), ".github", "workflows", "calver-release.yml"), "utf8");
+  for (const out of ["published:", "version:", "tag:"]) {
+    assert.ok(sr.includes(out), `semantic-release.yml missing output ${out}`);
+    assert.ok(cv.includes(out), `calver-release.yml missing output ${out}`);
+  }
 });
 
 test("rejects caller passing unknown input to reusable workflow", () => {
