@@ -1,0 +1,112 @@
+name: Reusable NPM Publish
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: "Node.js version"
+        required: false
+        type: string
+        default: "22"
+      install-command:
+        description: "Command to install dependencies"
+        required: false
+        type: string
+        default: "npm ci"
+      test-command:
+        description: "Optional test command before build"
+        required: false
+        type: string
+        default: "npm test"
+      build-command:
+        description: "Optional build command before publishing"
+        required: false
+        type: string
+        default: "npm run build"
+      access:
+        description: "NPM package access level ('public' or 'restricted')"
+        required: false
+        type: string
+        default: "public"
+      dist-tag:
+        description: "NPM dist-tag (e.g. 'latest', 'next', 'beta')"
+        required: false
+        type: string
+        default: "latest"
+      provenance:
+        description: "Generate npm provenance attestation (requires public repo and id-token: write)"
+        required: false
+        type: boolean
+        default: true
+      dry-run:
+        description: "Run npm publish with --dry-run without publishing"
+        required: false
+        type: boolean
+        default: false
+      working-directory:
+        description: "Subdirectory containing package.json to publish"
+        required: false
+        type: string
+        default: "."
+    secrets:
+      NPM_TOKEN:
+        description: "NPM automation token with publish permission"
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    name: Validate, Build & Publish to NPM
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          INSTALL_CMD: ${{ inputs.install-command }}
+        run: bash -eo pipefail -c "$INSTALL_CMD"
+
+      - name: Run tests
+        if: inputs.test-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          TEST_CMD: ${{ inputs.test-command }}
+        run: bash -eo pipefail -c "$TEST_CMD"
+
+      - name: Build package
+        if: inputs.build-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          BUILD_CMD: ${{ inputs.build-command }}
+        run: bash -eo pipefail -c "$BUILD_CMD"
+
+      - name: Publish to NPM
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_ACCESS: ${{ inputs.access }}
+          NPM_DIST_TAG: ${{ inputs.dist-tag }}
+          NPM_PROVENANCE: ${{ inputs.provenance }}
+          NPM_DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          ARGS=(publish --access "$NPM_ACCESS" --tag "$NPM_DIST_TAG")
+          if [ "$NPM_PROVENANCE" = "true" ]; then
+            ARGS+=(--provenance)
+          fi
+          if [ "$NPM_DRY_RUN" = "true" ]; then
+            ARGS+=(--dry-run)
+          fi
+          npm "${ARGS[@]}"

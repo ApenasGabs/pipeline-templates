@@ -1,0 +1,198 @@
+name: Reusable Semantic Release
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: "Node.js version used to run semantic-release"
+        required: false
+        type: string
+        default: "24"
+      install-dependencies:
+        description: "Run npm ci before semantic-release (enable if your project relies on local plugins)"
+        required: false
+        type: boolean
+        default: false
+      install-command:
+        description: "Dependency install command when install-dependencies is true"
+        required: false
+        type: string
+        default: "npm ci --legacy-peer-deps"
+      validate-command:
+        description: "Optional pre-release validation command (e.g. 'npm test')"
+        required: false
+        type: string
+        default: ""
+      dry-run:
+        description: "Run semantic-release in dry-run mode without publishing"
+        required: false
+        type: boolean
+        default: false
+      extra-plugins:
+        description: "Newline-separated list of extra semantic-release plugins"
+        required: false
+        type: string
+        default: |
+          @semantic-release/changelog@6
+          @semantic-release/git@10
+          conventional-changelog-conventionalcommits@9
+      working-directory:
+        description: "Subdirectory where semantic-release runs"
+        required: false
+        type: string
+        default: "."
+      create-calver-tag:
+        description: "Also create a 4-segment CalVer date alias tag (e.g. v2026.12.26.42) pointing to the published release"
+        required: false
+        type: boolean
+        default: false
+      calver-tag-prefix:
+        description: "Prefix used when create-calver-tag is true (default 'v')"
+        required: false
+        type: string
+        default: "v"
+    secrets:
+      NPM_TOKEN:
+        description: "Optional npm token if semantic-release also publishes to npm"
+        required: false
+      RELEASE_TOKEN:
+        description: "Optional PAT/App token to push tags/commits to protected branches (falls back to GITHUB_TOKEN)"
+        required: false
+    outputs:
+      published:
+        description: "'true' if a new release was published, otherwise 'false'"
+        value: ${{ jobs.release.outputs.published }}
+      version:
+        description: "Semantic version without leading 'v' (e.g. 1.2.3)"
+        value: ${{ jobs.release.outputs.version }}
+      tag:
+        description: "Full git tag with leading 'v' (e.g. v1.2.3), empty when not published"
+        value: ${{ jobs.release.outputs.tag }}
+      calver-tag:
+        description: "CalVer date alias tag (e.g. v2026.12.26.42) when create-calver-tag is true, otherwise empty"
+        value: ${{ jobs.release.outputs.calver-tag }}
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release:
+    name: Semantic Release
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message || '', '[skip ci]') }}
+    outputs:
+      published: ${{ steps.result.outputs.published }}
+      version: ${{ steps.result.outputs.version }}
+      tag: ${{ steps.result.outputs.tag }}
+      calver-tag: ${{ steps.calver.outputs.calver-tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Sync remote tags
+        run: git fetch --tags --force
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install dependencies
+        if: inputs.install-dependencies
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          INSTALL_CMD: ${{ inputs.install-command }}
+        run: bash -eo pipefail -c "$INSTALL_CMD"
+
+      - name: Run pre-release validation
+        if: inputs.validate-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          VALIDATE_CMD: ${{ inputs.validate-command }}
+        run: bash -eo pipefail -c "$VALIDATE_CMD"
+
+      - name: Run Semantic Release
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v6
+        with:
+          working_directory: ${{ inputs.working-directory }}
+          dry_run: ${{ inputs.dry-run }}
+          extra_plugins: ${{ inputs.extra-plugins }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Compute normalized outputs
+        id: result
+        env:
+          RAW_PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
+          RAW_VERSION: ${{ steps.semantic.outputs.new_release_version }}
+          RAW_TAG: ${{ steps.semantic.outputs.new_release_git_tag }}
+        run: |
+          set -euo pipefail
+          if [ "$RAW_PUBLISHED" = "true" ] && [ -n "$RAW_VERSION" ]; then
+            RESOLVED_TAG="${RAW_TAG:-v${RAW_VERSION}}"
+            {
+              echo "published=true"
+              echo "version=${RAW_VERSION}"
+              echo "tag=${RESOLVED_TAG}"
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              echo "published=false"
+              echo "version="
+              echo "tag="
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create optional CalVer date alias tag
+        id: calver
+        env:
+          PUBLISHED: ${{ steps.result.outputs.published }}
+          RELEASE_TAG: ${{ steps.result.outputs.tag }}
+          CREATE_CALVER: ${{ inputs.create-calver-tag }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          CALVER_PREFIX: ${{ inputs.calver-tag-prefix }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ "$PUBLISHED" = "true" ] && [ "$CREATE_CALVER" = "true" ] && [ "$DRY_RUN" != "true" ]; then
+            CALVER_TAG="${CALVER_PREFIX}$(date -u +%Y.%m.%d).${RUN_NUMBER}"
+            if [[ ! "$CALVER_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! git check-ref-format "refs/tags/${CALVER_TAG}" >/dev/null 2>&1; then
+              echo "::error::Invalid resolved CalVer tag: ${CALVER_TAG}"
+              exit 1
+            fi
+            git fetch --tags --force
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$CALVER_TAG" -m "CalVer date alias for ${RELEASE_TAG}" "${RELEASE_TAG}^{commit}"
+            git push origin "refs/tags/${CALVER_TAG}"
+            echo "calver-tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
+          else
+            echo "calver-tag=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write job summary
+        env:
+          PUBLISHED: ${{ steps.result.outputs.published }}
+          TAG: ${{ steps.result.outputs.tag }}
+          CALVER_TAG: ${{ steps.calver.outputs.calver-tag }}
+        run: |
+          if [ "$PUBLISHED" = "true" ]; then
+            {
+              echo "### Semantic Release published"
+              echo "- **Tag:** \`${TAG}\`"
+              if [ -n "$CALVER_TAG" ]; then
+                echo "- **CalVer date alias tag:** \`${CALVER_TAG}\`"
+              fi
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### No new release generated (commits did not trigger a version bump)" >> "$GITHUB_STEP_SUMMARY"
+          fi

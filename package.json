@@ -1,0 +1,18 @@
+{
+  "name": "@apenasgabs/pipeline-templates",
+  "version": "0.0.0-development",
+  "private": true,
+  "type": "module",
+  "description": "Hybrid library of versioned reusable GitHub Actions workflows and standalone starter templates.",
+  "scripts": {
+    "validate": "node scripts/validate-workflows.mjs",
+    "test": "node --test scripts/validate-workflows.test.mjs && node scripts/validate-workflows.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "yaml": "^2.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

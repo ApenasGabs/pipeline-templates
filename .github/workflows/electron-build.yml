@@ -1,0 +1,167 @@
+name: Reusable Electron Multi-OS Build
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: "Node.js version"
+        required: false
+        type: string
+        default: "22"
+      os-matrix:
+        description: "JSON array of GitHub-hosted runners to build on"
+        required: false
+        type: string
+        default: '["ubuntu-latest", "macos-latest", "windows-latest"]'
+      install-command:
+        description: "Command to install dependencies"
+        required: false
+        type: string
+        default: "npm ci"
+      test-command:
+        description: "Optional test command executed before build"
+        required: false
+        type: string
+        default: ""
+      build-command:
+        description: "Command that builds Electron installers"
+        required: false
+        type: string
+        default: "npm run build"
+      output-dir:
+        description: "Directory containing generated Electron bundles/installers"
+        required: false
+        type: string
+        default: "release"
+      artifact-prefix:
+        description: "Prefix used for uploaded workflow artifacts"
+        required: false
+        type: string
+        default: "electron-build"
+      retention-days:
+        description: "Number of days to retain workflow build artifacts"
+        required: false
+        type: number
+        default: 7
+      publish-release:
+        description: "Attach generated installers to a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+      release-tag:
+        description: "Tag name for the GitHub Release (e.g. v1.2.3 or needs.release.outputs.tag)"
+        required: false
+        type: string
+        default: ""
+      generate-release-notes:
+        description: "Auto-generate GitHub release notes (keep false when chaining after semantic-release)"
+        required: false
+        type: boolean
+        default: false
+      release-files:
+        description: "Newline-separated glob patterns inside downloaded artifacts to attach to the release"
+        required: false
+        type: string
+        default: |
+          release-artifacts/**/*.exe
+          release-artifacts/**/*.msi
+          release-artifacts/**/*.dmg
+          release-artifacts/**/*.zip
+          release-artifacts/**/*.AppImage
+          release-artifacts/**/*.deb
+          release-artifacts/**/*.rpm
+      working-directory:
+        description: "Subdirectory containing the Electron app"
+        required: false
+        type: string
+        default: "."
+    secrets:
+      GH_TOKEN:
+        description: "Optional token for electron-builder or GitHub Release upload (falls back to GITHUB_TOKEN)"
+        required: false
+      CSC_LINK:
+        description: "Optional macOS/Windows code signing certificate (base64 or URL)"
+        required: false
+      CSC_KEY_PASSWORD:
+        description: "Optional code signing certificate password"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os-matrix) }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install dependencies
+        working-directory: ${{ inputs.working-directory }}
+        shell: bash
+        env:
+          INSTALL_CMD: ${{ inputs.install-command }}
+        run: '"$BASH" -eo pipefail -c "$INSTALL_CMD"'
+
+      - name: Run tests
+        if: inputs.test-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        shell: bash
+        env:
+          TEST_CMD: ${{ inputs.test-command }}
+        run: '"$BASH" -eo pipefail -c "$TEST_CMD"'
+
+      - name: Build Electron application
+        working-directory: ${{ inputs.working-directory }}
+        shell: bash
+        env:
+          BUILD_CMD: ${{ inputs.build-command }}
+          GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: '"$BASH" -eo pipefail -c "$BUILD_CMD"'
+
+      - name: Upload OS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact-prefix }}-${{ matrix.os }}
+          path: ${{ inputs.working-directory }}/${{ inputs.output-dir }}
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: error
+
+  publish:
+    name: Attach Installers to GitHub Release
+    needs: build
+    if: inputs.publish-release && inputs.release-tag != ''
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all OS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.artifact-prefix }}-*
+          path: release-artifacts
+
+      - name: List collected artifacts
+        run: ls -laR release-artifacts
+
+      - name: Upload installers to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release-tag }}
+          files: ${{ inputs.release-files }}
+          generate_release_notes: ${{ inputs.generate-release-notes }}
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
