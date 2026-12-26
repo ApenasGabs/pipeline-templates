@@ -1,0 +1,34 @@
+name: Release & Build Android (Native)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-android-native-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release:
+    uses: ApenasGabs/pipeline-templates/.github/workflows/semantic-release.yml@v1
+    secrets: inherit
+
+  android:
+    needs: release
+    if: needs.release.outputs.published == 'true'
+    uses: ApenasGabs/pipeline-templates/.github/workflows/android-native.yml@v1
+    with:
+      java-version: "17"
+      run-tests: true
+      build-type: "debug"
+      output-format: "apk"
+      artifact-name: "my-android-app"
+      publish-release: true
+      release-tag: ${{ needs.release.outputs.tag }}
+    secrets: inherit

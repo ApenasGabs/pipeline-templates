@@ -1,0 +1,92 @@
+name: Release Pipeline Templates
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  validate:
+    name: Validate before Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate templates
+        run: npm run validate
+
+  release:
+    name: Semantic Release
+    runs-on: ubuntu-latest
+    needs: validate
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run Semantic Release
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v6
+        with:
+          extra_plugins: |
+            @semantic-release/changelog@6
+            @semantic-release/git@10
+            conventional-changelog-conventionalcommits@9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update floating major tag (e.g. v1)
+        if: steps.semantic.outputs.new_release_published == 'true'
+        env:
+          MAJOR_VERSION: ${{ steps.semantic.outputs.new_release_major_version }}
+          FULL_VERSION: ${{ steps.semantic.outputs.new_release_version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --tags --force
+          git tag -fa "v${MAJOR_VERSION}" -m "Update floating major tag v${MAJOR_VERSION} to v${FULL_VERSION}" "v${FULL_VERSION}"
+          git push --force origin "refs/tags/v${MAJOR_VERSION}"
+
+      - name: Write summary
+        env:
+          PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
+          VERSION: ${{ steps.semantic.outputs.new_release_version }}
+          MAJOR: ${{ steps.semantic.outputs.new_release_major_version }}
+        run: |
+          if [ "$PUBLISHED" = "true" ]; then
+            {
+              echo "### Release v${VERSION} published"
+              echo "- Exact pin: \`@v${VERSION}\`"
+              echo "- Floating major tag updated: \`@v${MAJOR}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### No new release generated" >> "$GITHUB_STEP_SUMMARY"
+          fi

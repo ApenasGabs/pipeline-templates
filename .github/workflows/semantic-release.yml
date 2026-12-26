@@ -1,0 +1,147 @@
+name: Reusable Semantic Release
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        description: "Node.js version used to run semantic-release"
+        required: false
+        type: string
+        default: "24"
+      install-dependencies:
+        description: "Run npm ci before semantic-release (enable if your project relies on local plugins)"
+        required: false
+        type: boolean
+        default: false
+      install-command:
+        description: "Dependency install command when install-dependencies is true"
+        required: false
+        type: string
+        default: "npm ci --legacy-peer-deps"
+      validate-command:
+        description: "Optional pre-release validation command (e.g. 'npm test')"
+        required: false
+        type: string
+        default: ""
+      dry-run:
+        description: "Run semantic-release in dry-run mode without publishing"
+        required: false
+        type: boolean
+        default: false
+      extra-plugins:
+        description: "Newline-separated list of extra semantic-release plugins"
+        required: false
+        type: string
+        default: |
+          @semantic-release/changelog@6
+          @semantic-release/git@10
+          conventional-changelog-conventionalcommits@9
+      working-directory:
+        description: "Subdirectory where semantic-release runs"
+        required: false
+        type: string
+        default: "."
+    secrets:
+      NPM_TOKEN:
+        description: "Optional npm token if semantic-release also publishes to npm"
+        required: false
+      RELEASE_TOKEN:
+        description: "Optional PAT/App token to push tags/commits to protected branches (falls back to GITHUB_TOKEN)"
+        required: false
+    outputs:
+      published:
+        description: "'true' if a new release was published, otherwise 'false'"
+        value: ${{ jobs.release.outputs.published }}
+      version:
+        description: "Semantic version without leading 'v' (e.g. 1.2.3)"
+        value: ${{ jobs.release.outputs.version }}
+      tag:
+        description: "Full git tag with leading 'v' (e.g. v1.2.3), empty when not published"
+        value: ${{ jobs.release.outputs.tag }}
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  release:
+    name: Semantic Release
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    outputs:
+      published: ${{ steps.result.outputs.published }}
+      version: ${{ steps.result.outputs.version }}
+      tag: ${{ steps.result.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Sync remote tags
+        run: git fetch --tags --force
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install dependencies
+        if: inputs.install-dependencies
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          INSTALL_CMD: ${{ inputs.install-command }}
+        run: bash -eo pipefail -c "$INSTALL_CMD"
+
+      - name: Run pre-release validation
+        if: inputs.validate-command != ''
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          VALIDATE_CMD: ${{ inputs.validate-command }}
+        run: bash -eo pipefail -c "$VALIDATE_CMD"
+
+      - name: Run Semantic Release
+        id: semantic
+        uses: cycjimmy/semantic-release-action@v6
+        with:
+          working_directory: ${{ inputs.working-directory }}
+          dry_run: ${{ inputs.dry-run }}
+          extra_plugins: ${{ inputs.extra-plugins }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Compute normalized outputs
+        id: result
+        env:
+          RAW_PUBLISHED: ${{ steps.semantic.outputs.new_release_published }}
+          RAW_VERSION: ${{ steps.semantic.outputs.new_release_version }}
+        run: |
+          set -euo pipefail
+          if [ "$RAW_PUBLISHED" = "true" ] && [ -n "$RAW_VERSION" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "version=${RAW_VERSION}" >> "$GITHUB_OUTPUT"
+            echo "tag=v${RAW_VERSION}" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write job summary
+        env:
+          PUBLISHED: ${{ steps.result.outputs.published }}
+          TAG: ${{ steps.result.outputs.tag }}
+        run: |
+          if [ "$PUBLISHED" = "true" ]; then
+            {
+              echo "### Semantic Release published"
+              echo "- **Tag:** \`${TAG}\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### No new release generated (commits did not trigger a version bump)" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,0 +1,20 @@
+name: Nightly Electron Build
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 00:00 BRT
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  electron:
+    uses: ApenasGabs/pipeline-templates/.github/workflows/electron-build.yml@v1
+    with:
+      node-version: "22"
+      build-command: "npm run build"
+      output-dir: "release"
+      publish-release: false
+      retention-days: 5
+    secrets: inherit

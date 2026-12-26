@@ -1,0 +1,22 @@
+name: Publish to NPM
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    uses: ApenasGabs/pipeline-templates/.github/workflows/npm-publish.yml@v1
+    with:
+      node-version: "22"
+      test-command: "npm test"
+      build-command: "npm run build"
+      access: "public"
+      provenance: true
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
