@@ -1,6 +1,6 @@
 {
   "name": "@apenasgabs/pipeline-templates",
-  "version": "0.0.0-development",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Hybrid library of versioned reusable GitHub Actions workflows and standalone starter templates.",
